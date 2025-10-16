@@ -1,0 +1,111 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>AdBot PoC</title>
+
+    <!-- Markdown + Sanitizer (CDN) -->
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.7/dist/purify.min.js"></script>
+
+    <style>
+      body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; }
+      #log { white-space: normal; border: 1px solid #ddd; padding: 1rem; min-height: 350px; background: #fafafa; overflow-y: auto; }
+      .msg { margin: 12px 0; padding: 10px 14px; border-radius: 6px; line-height: 1.45; }
+      .user { background: #d9eaff; font-weight: 500; }
+      .bot  { background: #eaeaea; }
+      .sql  { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #222; color: #9cffb0; padding: 6px 10px; border-radius: 6px; margin-top: 6px; margin-left: 20px; overflow-x: auto; }
+
+      .bot h1,.bot h2,.bot h3 { margin: .4em 0 .3em; }
+      .bot p { margin: .4em 0; }
+      .bot ul,.bot ol { margin: .4em 0 .4em 1.25em; }
+      .bot code { background: #f3f3f3; padding: 0 .25em; border-radius: 4px; }
+      .bot pre code { background: transparent; }
+      .bot table { border-collapse: collapse; }
+      .bot table th,.bot table td { border: 1px solid #ccc; padding: .25rem .4rem; }
+    </style>
+  </head>
+  <body>
+    <h1>AdBot PoC</h1>
+
+    <div style="margin-bottom:1rem;">
+      <button id="new">New session</button>
+      <span id="sid">(no session)</span>
+    </div>
+
+    <div id="log"></div>
+
+    <div style="margin-top:1rem; display:flex; gap:8px;">
+      <textarea id="msg" placeholder="Type a message…" rows="3"
+        style="width:70%; resize: vertical; max-height: 140px; overflow-y: auto;"></textarea>
+      <button id="send">Send</button>
+    </div>
+
+    <script>
+      const API = location.origin.replace(/\/$/, "");
+      let sessionId = null;
+
+      // Render helpers
+      const esc = (s) => s.replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+      function renderBotMarkdown(mdText){
+        const html = marked.parse(mdText ?? "");
+        return DOMPurify.sanitize(html, {USE_PROFILES: {html: true}});
+      }
+
+      async function newSession() {
+        const r = await fetch(API + "/session", { method: "POST" });
+        const j = await r.json();
+        sessionId = j.session_id;
+        document.getElementById("sid").textContent = sessionId;
+        document.getElementById("log").innerHTML = `<div class="msg bot">New session created.</div>`;
+      }
+
+      async function send() {
+        if (!sessionId) { alert("Create a session first."); return; }
+        const msgEl = document.getElementById("msg");
+        const text = msgEl.value.trim();
+        if (!text) return;
+
+        const log = document.getElementById("log");
+
+        // User bubble (escape HTML)
+        log.innerHTML += `<div class="msg user">You: ${esc(text)}</div>`;
+        msgEl.value = "";
+
+        // Loading bubble
+        const loadingId = "load-" + Date.now();
+        log.innerHTML += `<div id="${loadingId}" class="msg bot">Thinking...</div>`;
+        log.scrollTop = log.scrollHeight;
+
+        // Send
+        const r = await fetch(API + "/chat/" + sessionId, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: text })
+        });
+        const j = await r.json();
+
+        // Replace loading with Markdown-rendered response
+        const loadingEl = document.getElementById(loadingId);
+        if (loadingEl) loadingEl.remove();
+
+        const botHTML = renderBotMarkdown(j.reply || "");
+        log.innerHTML += `<div class="msg bot">${botHTML}</div>`;
+
+        if (j.sql) {
+          log.innerHTML += `<pre class="sql">${esc(j.sql)}</pre>`;
+        }
+
+        log.scrollTop = log.scrollHeight;
+      }
+
+      document.getElementById("new").onclick = newSession;
+      document.getElementById("send").onclick = send;
+
+      // Enter to send, Shift+Enter for newline
+      document.getElementById("msg").addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+      });
+    </script>
+  </body>
+</html>
